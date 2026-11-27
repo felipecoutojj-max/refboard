@@ -276,8 +276,8 @@
   }
   function fitAll() {
     const b = contentBounds();
-    const top = $('#top').getBoundingClientRect().bottom + 14, bottom = 132, side = 24;
-    const aw = Math.max(vw - 2 * side, 60), ah = Math.max(vh - top - bottom, 60);
+    const top = $('#top').getBoundingClientRect().bottom + 14, bottom = 132, side = 24, right = 76;
+    const aw = Math.max(vw - side - right, 60), ah = Math.max(vh - top - bottom, 60);
     if (!b || b.w <= 0 || b.h <= 0) { S.zoom = 1; S.panX = vw / 2; S.panY = vh / 2; viewChanged(); return; }
     S.zoom = clamp(Math.min(aw / b.w, ah / b.h), MIN_ZOOM, 2);
     S.panX = side + (aw - b.w * S.zoom) / 2 - b.x * S.zoom;
@@ -594,6 +594,10 @@
 
   const ptrs = new Map();
   let G = null, spaceHeld = false, penSeen = false;
+  // No iPad a pinça é lida pelos eventos de toque, que trazem os dois dedos juntos em cada evento.
+  // Enquanto há dois ou mais dedos na tela, os eventos de ponteiro dos dedos são ignorados.
+  const TOUCH_EVENTS = 'ontouchstart' in window;
+  let touchPinch = null, suppressTouch = false;
 
   function pos(e) { const r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
   const touchList = () => [...ptrs.entries()].filter(([, q]) => q.type === 'touch');
@@ -632,7 +636,7 @@
         updateUI();
         return { kind: 'none' };
       }
-      const g = { kind: 'drag', id: it.id, start: p, moved: false, long: false, origins: null };
+      const g = { kind: 'drag', id: it.id, start: p, moved: false, long: false, origins: null, prev: new Set(S.selection) };
       if (mouse) {
         if (!S.selection.has(it.id)) { S.selection = new Set([it.id]); updateUI(); }
       } else {
@@ -677,9 +681,10 @@
     canvas.classList.remove('panning');
     if (g.kind === 'draw') S.current = null;
     else if (g.kind === 'marquee') { S.marquee = null; S.selection = g.prev; }
-    else if (g.kind === 'pan') { S.panX = g.pan0[0]; S.panY = g.pan0[1]; }
-    else if (g.kind === 'drag' && g.origins) {
-      for (const it of S.items) { const o = g.origins.get(it.id); if (o) { it.cx = o[0]; it.cy = o[1]; } }
+    else if (g.kind === 'pan') { /* a vista fica onde está: a pinça continua dali */ }
+    else if (g.kind === 'drag') {
+      if (g.origins) for (const it of S.items) { const o = g.origins.get(it.id); if (o) { it.cx = o[0]; it.cy = o[1]; } }
+      S.selection = g.prev; // a pinça não deixa a imagem tocada selecionada
     } else if (g.kind === 'handle') {
       const it = S.items.find((i) => i.id === g.id);
       if (it) Object.assign(it, g.o);
@@ -715,7 +720,15 @@
     if (e.pointerType === 'touch') {
       if (G && G.ptype === 'pen') return; // palma apoiada enquanto o Pencil desenha
       const t = touchList();
+      if (suppressTouch && t.length === 1 && !touchPinch) suppressTouch = false; // dedos anteriores já saíram
+      if (suppressTouch) return;
       if (t.length >= 2) {
+        if (TOUCH_EVENTS) {
+          // a pinça fica com os eventos de toque; aqui só se desfaz o que o primeiro dedo começou
+          if (G) cancelGesture();
+          suppressTouch = true;
+          return;
+        }
         if (G && G.kind !== 'pinch') cancelGesture();
         if (!G) startPinch(t);
         return;
@@ -734,6 +747,7 @@
     if (!q) return;
     const p = pos(e);
     q.x = p.x; q.y = p.y;
+    if (q.type === 'touch' && suppressTouch) return;
     if (!G) return;
     if (G.kind === 'pinch') { updatePinch(); return; }
     if (e.pointerId !== G.pid) return;
@@ -796,9 +810,14 @@
   });
 
   function pointerEnd(e) {
-    if (!ptrs.has(e.pointerId)) return;
+    const q = ptrs.get(e.pointerId);
+    if (!q) return;
     ptrs.delete(e.pointerId);
     try { canvas.releasePointerCapture(e.pointerId); } catch (_) { /* já solto */ }
+    if (q.type === 'touch' && suppressTouch) {
+      if (!touchList().length && !touchPinch) suppressTouch = false;
+      return;
+    }
     if (!G) return;
     if (G.kind === 'pinch') {
       const t = touchList();
@@ -824,15 +843,66 @@
     viewChanged();
   }, { passive: false });
 
-  // Pinça no trackpad (Safari). Com dedos na tela, a pinça é tratada pelos eventos de toque acima.
+  // Pinça com dois dedos no iPad: zoom e deslocamento do quadro inteiro, ancorados entre os dedos.
+  function fingers(list) {
+    const r = canvas.getBoundingClientRect(), out = [];
+    for (const t of list) if (t.touchType !== 'stylus') out.push({ id: t.identifier, x: t.clientX - r.left, y: t.clientY - r.top });
+    return out;
+  }
+  function beginTouchPinch(pts) {
+    const a = pts[0], b = pts[1];
+    touchPinch = {
+      a: a.id, b: b.id,
+      d0: Math.max(Math.hypot(a.x - b.x, a.y - b.y), 1),
+      mid0: [(a.x + b.x) / 2, (a.y + b.y) / 2],
+      zoom0: S.zoom, pan0: [S.panX, S.panY],
+    };
+  }
+  canvas.addEventListener('touchstart', (e) => {
+    const pts = fingers(e.targetTouches);
+    if (pts.length < 2) return;
+    e.preventDefault();
+    if (G && G.ptype === 'pen') return; // Pencil desenhando: a mão apoiada não vira pinça
+    if (G) cancelGesture();
+    suppressTouch = true;
+    hidePanels();
+    beginTouchPinch(pts);
+  }, { passive: false });
+  canvas.addEventListener('touchmove', (e) => {
+    if (!touchPinch) return;
+    e.preventDefault();
+    const pts = fingers(e.targetTouches);
+    const a = pts.find((p) => p.id === touchPinch.a), b = pts.find((p) => p.id === touchPinch.b);
+    if (!a || !b) { if (pts.length >= 2) beginTouchPinch(pts); return; }
+    const T = touchPinch;
+    const z = clamp((T.zoom0 * Math.max(Math.hypot(a.x - b.x, a.y - b.y), 1)) / T.d0, MIN_ZOOM, MAX_ZOOM);
+    const sx = (T.mid0[0] - T.pan0[0]) / T.zoom0, sy = (T.mid0[1] - T.pan0[1]) / T.zoom0;
+    S.zoom = z; S.panX = (a.x + b.x) / 2 - sx * z; S.panY = (a.y + b.y) / 2 - sy * z;
+    viewChanged();
+  }, { passive: false });
+  function touchFinished(e) {
+    const pts = fingers(e.targetTouches);
+    if (touchPinch) {
+      if (pts.length >= 2) beginTouchPinch(pts); // um de três dedos saiu: segue com os que ficaram
+      else { touchPinch = null; schedulePersist(); }
+    }
+    if (!fingers(e.touches).length) suppressTouch = false;
+  }
+  canvas.addEventListener('touchend', touchFinished);
+  canvas.addEventListener('touchcancel', touchFinished);
+  // Sem isso o Safari pode dar zoom na página inteira (barras incluídas) em vez de no quadro.
+  document.addEventListener('touchmove', (e) => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+
+  // Pinça no trackpad (Safari no Mac). Com dedos na tela, quem cuida é a pinça de toque acima.
   let trackpadZoom = null;
+  const fingersDown = () => touchList().length > 0 || touchPinch !== null || suppressTouch;
   window.addEventListener('gesturestart', (e) => {
     e.preventDefault();
-    trackpadZoom = touchList().length ? null : { zoom: S.zoom, x: e.clientX, y: e.clientY };
+    trackpadZoom = fingersDown() ? null : { zoom: S.zoom, x: e.clientX, y: e.clientY };
   });
   window.addEventListener('gesturechange', (e) => {
     e.preventDefault();
-    if (trackpadZoom && !touchList().length) zoomAt(trackpadZoom.x, trackpadZoom.y, (trackpadZoom.zoom * e.scale) / S.zoom);
+    if (trackpadZoom && !fingersDown()) zoomAt(trackpadZoom.x, trackpadZoom.y, (trackpadZoom.zoom * e.scale) / S.zoom);
   });
   window.addEventListener('gestureend', (e) => { e.preventDefault(); trackpadZoom = null; });
 
@@ -1269,7 +1339,50 @@
   function updateStatus() {
     const n = S.items.length, t = S.strokes.length;
     $('#status').textContent = (n === 1 ? '1 imagem' : n + ' imagens') + ', ' + (t === 1 ? '1 traço' : t + ' traços') + ', zoom ' + Math.round(S.zoom * 100) + '%';
+    updateZoomUI();
   }
+
+  // Barra de zoom: escala logarítmica de 10% a 400% (botões e pinça vão além), sempre em torno do centro da tela.
+  const BAR_MIN = 0.1, BAR_MAX = 4, PAD = 10;
+  const zoomToT = (z) => clamp((Math.log(z) - Math.log(BAR_MIN)) / (Math.log(BAR_MAX) - Math.log(BAR_MIN)), 0, 1);
+  const tToZoom = (t) => Math.exp(Math.log(BAR_MIN) + t * (Math.log(BAR_MAX) - Math.log(BAR_MIN)));
+  function updateZoomUI() {
+    const track = $('#zoomTrack');
+    if (!track) return;
+    const h = track.clientHeight - 2 * PAD, t = zoomToT(S.zoom);
+    $('#zoomThumb').style.top = PAD + (1 - t) * h + 'px';
+    $('#zoomFill').style.height = t * h + 'px';
+    $('#zoomPct').textContent = Math.round(S.zoom * 100) + '%';
+    track.setAttribute('aria-valuenow', Math.round(S.zoom * 100));
+  }
+  function setZoomCentered(z) {
+    zoomAt(vw / 2, vh / 2, clamp(z, MIN_ZOOM, MAX_ZOOM) / S.zoom);
+  }
+  (() => {
+    const track = $('#zoomTrack');
+    let dragging = null;
+    const fromY = (clientY) => {
+      const r = track.getBoundingClientRect();
+      return tToZoom(1 - clamp((clientY - r.top - PAD) / (r.height - 2 * PAD), 0, 1));
+    };
+    track.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      hidePanels();
+      try { track.setPointerCapture(e.pointerId); } catch (_) { /* sem captura */ }
+      dragging = e.pointerId;
+      setZoomCentered(fromY(e.clientY));
+    });
+    track.addEventListener('pointermove', (e) => { if (dragging === e.pointerId) setZoomCentered(fromY(e.clientY)); });
+    const stop = (e) => { if (dragging === e.pointerId) { dragging = null; schedulePersist(); } };
+    track.addEventListener('pointerup', stop);
+    track.addEventListener('pointercancel', stop);
+    track.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowUp') { e.preventDefault(); setZoomCentered(S.zoom * 1.1); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); setZoomCentered(S.zoom / 1.1); }
+    });
+    // rolar com o dedo ou a roda em cima da barra também muda o zoom
+    track.addEventListener('wheel', (e) => { e.preventDefault(); setZoomCentered(S.zoom * Math.exp(-e.deltaY * 0.004)); }, { passive: false });
+  })();
   function syncPenUI() {
     $('#fingerDraws').checked = S.pen.finger;
     $('#penWidth').value = S.pen.width;
@@ -1309,6 +1422,9 @@
     paste: () => pasteFromButton(),
     cut: () => cutSelection(),
     fit: () => fitAll(),
+    zoomIn: () => setZoomCentered(S.zoom * 1.25),
+    zoomOut: () => setZoomCentered(S.zoom / 1.25),
+    zoom100: () => setZoomCentered(1),
     opacity: () => {
       const panel = $('#opacityPanel'), show = panel.hidden;
       panel.hidden = !show;
@@ -1398,6 +1514,8 @@
     else if (k === 'p') setTool('pen');
     else if (k === 'delete' || k === 'backspace') hit(actions.delete);
     else if (k === 'escape') { S.selection = new Set(); hidePanels(); updateUI(); requestRender(); }
+    else if (k === '+' || k === '=') hit(actions.zoomIn);
+    else if (k === '-' || k === '_') hit(actions.zoomOut);
     else if (k === ',' || k === '.') { S.pen.width = clamp(S.pen.width + (k === '.' ? 1 : -1), 1, 30); syncPenUI(); schedulePersist(); }
     else if (k.startsWith('arrow') && S.selection.size) {
       const d = (e.shiftKey ? 10 : 1) / S.zoom;

@@ -116,6 +116,15 @@
   <div id="status"></div>
 </footer>
 
+<div id="zoombar">
+  <button class="zb" data-act="zoomIn" title="Aproximar (+)" aria-label="Aproximar">+</button>
+  <div id="zoomTrack" role="slider" tabindex="0" aria-label="Zoom do quadro" aria-orientation="vertical" aria-valuemin="10" aria-valuemax="400" aria-valuenow="100">
+    <div id="zoomFill"></div><div id="zoomThumb"></div>
+  </div>
+  <button class="zb" data-act="zoomOut" title="Afastar (−)" aria-label="Afastar">&minus;</button>
+  <button class="zb pct" data-act="zoom100" id="zoomPct" title="Voltar para 100%">100%</button>
+</div>
+
 <div id="toast" role="status" aria-live="polite" hidden></div>
 <div id="busy" hidden><div class="spinner"></div><span id="busyText">Abrindo</span></div>
 <div id="dropHint" hidden>Solte para adicionar ao quadro</div>

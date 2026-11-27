@@ -96,6 +96,26 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
   font-variant-numeric: tabular-nums; pointer-events: none;
 }
 
+/* ---------------------------------------------------------------- barra de zoom */
+
+#zoombar {
+  position: fixed; z-index: 10; right: calc(10px + var(--safe-right)); top: 50%; transform: translateY(-50%);
+  width: 52px; padding: 5px 0; display: flex; flex-direction: column; align-items: center; gap: 4px;
+  background: var(--chrome); border: 1px solid var(--line); border-radius: var(--radius-bar);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3); backdrop-filter: blur(18px) saturate(1.3);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.38);
+  touch-action: none;
+}
+.zb { width: 42px; height: 42px; border-radius: var(--radius-btn); font-size: 24px; line-height: 1; color: var(--ink); }
+.zb:active { background: rgba(255, 255, 255, 0.14); }
+.zb.pct { height: 30px; font-size: 11px; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+#zoomTrack { position: relative; width: 42px; height: clamp(120px, 30vh, 260px); cursor: ns-resize; touch-action: none; border-radius: 12px; }
+#zoomTrack::before { content: ""; position: absolute; left: 50%; top: 10px; bottom: 10px; width: 4px; margin-left: -2px; border-radius: 2px; background: rgba(255, 255, 255, 0.14); }
+#zoomFill { position: absolute; left: 50%; bottom: 10px; width: 4px; margin-left: -2px; border-radius: 2px; background: var(--accent); }
+#zoomThumb { position: absolute; left: 50%; width: 24px; height: 24px; margin: -12px 0 0 -12px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); }
+#zoomTrack:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-height: 520px) { #zoombar { top: auto; bottom: calc(70px + var(--safe-bottom)); transform: none; } #zoomTrack { height: 90px; } }
+
 /* ---------------------------------------------------------------- painéis */
 
 .panel {

@@ -20,6 +20,7 @@ As imagens ficam só no iPad. Nada é enviado para servidor nenhum.
 | Arrastar uma imagem | Move a seleção |
 | Arrastar no fundo | Retângulo de seleção |
 | Dois dedos | Movem o quadro e dão zoom |
+| Barra de zoom à direita | Arraste para cima e para baixo; + e − em passos; tocar na porcentagem volta a 100% |
 | Quadradinhos nos cantos | Redimensionam |
 | Bolinha acima da imagem | Gira (encaixa de 90 em 90 graus) |
 
