@@ -22,6 +22,7 @@ As imagens ficam só no iPad. Nada é enviado para servidor nenhum.
 | Dois dedos | Movem o quadro e dão zoom |
 | Barra de zoom à direita | Arraste para cima e para baixo; + e − em passos; tocar na porcentagem volta a 100% |
 | Quadradinhos nos cantos | Redimensionam |
+| Cantos da caixa tracejada (várias imagens selecionadas) | Redimensionam o grupo inteiro, mantendo o arranjo |
 | Bolinha acima da imagem | Gira (encaixa de 90 em 90 graus) |
 
 - **Importar** traz fotos, arquivos de imagem e PDF (cada página vira uma imagem).

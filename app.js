@@ -134,11 +134,30 @@
     const dx = mid[0] - dc[0], dy = mid[1] - dc[1], len = Math.hypot(dx, dy) || 1;
     return { cs, dc, mid, knob: [mid[0] + (dx / len) * 34, mid[1] + (dy / len) * 34] };
   }
+  /** Caixa em volta de um grupo selecionado, em coordenadas da tela, com os quatro cantos. */
+  function groupBox() {
+    const b = boundsOf(selected(), []);
+    if (!b) return null;
+    const [x0, y0] = toView(b.x, b.y), [x1, y1] = toView(b.x + b.w, b.y + b.h);
+    const pad = 6;
+    return {
+      x0: x0 - pad, y0: y0 - pad, x1: x1 + pad, y1: y1 + pad,
+      cs: [[x0 - pad, y0 - pad], [x1 + pad, y0 - pad], [x1 + pad, y1 + pad], [x0 - pad, y1 + pad]],
+      center: [(x0 + x1) / 2, (y0 + y1) / 2], centerScene: [b.x + b.w / 2, b.y + b.h / 2],
+    };
+  }
+
   function hitHandle(p, ptype) {
-    if (S.tool !== 'select' || S.selection.size !== 1) return null;
+    if (S.tool !== 'select' || !S.selection.size) return null;
+    const r = ptype === 'mouse' ? 11 : 24;
+    if (S.selection.size > 1) {
+      const box = groupBox();
+      if (box) for (const c of box.cs) if (Math.hypot(p.x - c[0], p.y - c[1]) <= r) return { mode: 'gscale', box };
+      return null;
+    }
     const it = selected()[0];
     if (!it) return null;
-    const h = handlePoints(it), r = ptype === 'mouse' ? 11 : 24;
+    const h = handlePoints(it);
     if (Math.hypot(p.x - h.knob[0], p.y - h.knob[1]) <= r) return { it, mode: 'rotate', h };
     for (const c of h.cs) if (Math.hypot(p.x - c[0], p.y - c[1]) <= r) return { it, mode: 'scale', h };
     return null;
@@ -223,6 +242,14 @@
       ctx.closePath();
       ctx.lineWidth = 3.5; ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.stroke();
       ctx.lineWidth = 1.75; ctx.strokeStyle = ACCENT; ctx.stroke();
+    }
+    if (sel.length > 1 && S.tool === 'select') {
+      const box = groupBox();
+      ctx.setLineDash([6, 5]); ctx.lineWidth = 1.25; ctx.strokeStyle = ACCENT;
+      ctx.strokeRect(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0);
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#fff'; ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.lineWidth = 1;
+      for (const c of box.cs) { ctx.beginPath(); ctx.rect(c[0] - 7, c[1] - 7, 14, 14); ctx.fill(); ctx.stroke(); }
     }
     if (sel.length === 1 && S.tool === 'select') {
       const h = handlePoints(sel[0]);
@@ -544,6 +571,29 @@
     schedulePersist();
   }
   /** Altera os itens selecionados mantendo o centro visual de cada um no lugar. */
+  /** Escala um grupo em volta de um ponto da cena: tamanho e distâncias mudam juntos, o arranjo se mantém. */
+  function scaleGroup(origins, center, f) {
+    let lo = 0, hi = Infinity;
+    for (const o of origins.values()) { lo = Math.max(lo, 0.01 / o.scale); hi = Math.min(hi, 100 / o.scale); }
+    f = clamp(f, lo, hi);
+    for (const it of S.items) {
+      const o = origins.get(it.id);
+      if (!o) continue;
+      it.scale = o.scale * f;
+      it.cx = o.cx; it.cy = o.cy;
+      const n = displayCenter(it);
+      it.cx += center[0] + (o.dc[0] - center[0]) * f - n[0];
+      it.cy += center[1] + (o.dc[1] - center[1]) * f - n[1];
+    }
+  }
+  function resizeSelection(f) {
+    const sel = selected();
+    if (sel.length < 2) { transformSelected((it) => { it.scale = clamp(it.scale * f, 0.01, 100); }); return; }
+    const b = boundsOf(sel, []);
+    scaleGroup(new Map(sel.map((it) => [it.id, { scale: it.scale, cx: it.cx, cy: it.cy, dc: displayCenter(it) }])), [b.x + b.w / 2, b.y + b.h / 2], f);
+    markChanged();
+  }
+
   function transformSelected(fn) {
     for (const it of selected()) {
       const dc = displayCenter(it);
@@ -625,6 +675,10 @@
       return { kind: 'draw', last: p };
     }
     const h = hitHandle(p, e.pointerType);
+    if (h && h.mode === 'gscale') {
+      const o = new Map(selected().map((it) => [it.id, { scale: it.scale, rotation: it.rotation, cx: it.cx, cy: it.cy, dc: displayCenter(it) }]));
+      return { kind: 'handle', mode: 'gscale', start: p, c: h.box.center, cScene: h.box.centerScene, o };
+    }
     if (h) {
       const it = h.it;
       return { kind: 'handle', mode: h.mode, id: it.id, start: p, c: h.h.dc, dcScene: displayCenter(it), o: { scale: it.scale, rotation: it.rotation, cx: it.cx, cy: it.cy } };
@@ -685,6 +739,8 @@
     else if (g.kind === 'drag') {
       if (g.origins) for (const it of S.items) { const o = g.origins.get(it.id); if (o) { it.cx = o[0]; it.cy = o[1]; } }
       S.selection = g.prev; // a pinça não deixa a imagem tocada selecionada
+    } else if (g.kind === 'handle' && g.mode === 'gscale') {
+      for (const it of S.items) { const o = g.o.get(it.id); if (o) { it.scale = o.scale; it.cx = o.cx; it.cy = o.cy; } }
     } else if (g.kind === 'handle') {
       const it = S.items.find((i) => i.id === g.id);
       if (it) Object.assign(it, g.o);
@@ -791,6 +847,11 @@
       }
       S.selection = sel;
       updateUI(); requestRender();
+    } else if (G.kind === 'handle' && G.mode === 'gscale') {
+      const d0 = Math.max(Math.hypot(G.start.x - G.c[0], G.start.y - G.c[1]), 1);
+      const d1 = Math.max(Math.hypot(p.x - G.c[0], p.y - G.c[1]), 1);
+      scaleGroup(G.o, G.cScene, d1 / d0);
+      requestRender();
     } else if (G.kind === 'handle') {
       const it = S.items.find((i) => i.id === G.id);
       if (!it) return;
@@ -1445,8 +1506,8 @@
     rotr: () => transformSelected((it) => { it.rotation += Math.PI / 2; }),
     fliph: () => transformSelected((it) => { it.flipX = !it.flipX; }),
     flipv: () => transformSelected((it) => { it.flipY = !it.flipY; }),
-    smaller: () => transformSelected((it) => { it.scale = clamp(it.scale / 1.1, 0.01, 100); }),
-    bigger: () => transformSelected((it) => { it.scale = clamp(it.scale * 1.1, 0.01, 100); }),
+    smaller: () => resizeSelection(1 / 1.1),
+    bigger: () => resizeSelection(1.1),
     dup: () => appendCopies(selected(), 30 / S.zoom),
     front: () => reorder(true),
     back: () => reorder(false),
